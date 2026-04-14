@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>龙虾搭档 - AI+人组合求职新范式</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+/**
+ * 龙虾搭档 - 飞书多维表格API配置
+ */
+const FEISHU_CONFIG = {
+    BASE_TOKEN: 'RCmnbPOZZaR7cpsBMO6cQRIlnMb',
+    APP_ID: 'cli_a943abf61bf8dcc9',
+    APP_SECRET: '2MA1NstXAv6OXfWbxeyvObnVcLA6ifnl',
+    TABLE_IDS: {
+        humans: 'tblFwBW4AF7u8MxL',
+        lobsters: 'tbl1rqWgd1C6FtBT',
+        combos: 'tblW9KhadIRDSN43'
+    }
+};
+
+async function getFeishuToken() {
+    if (FEISHU_CONFIG.APP_SECRET) {
+        try {
+            const response = await fetch('https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ app_id: FEISHU_CONFIG.APP_ID, app_secret: FEISHU_CONFIG.APP_SECRET })
+            });
+            const data = await response.json();
+            if (data.code === 0) return data.tenant_access_token;
+        } catch (error) { console.error('获取飞书Token异常:', error); }
+    }
+    return null;
+}
+
+async function feishuRequest(endpoint, options = {}) {
+    const token = await getFeishuToken();
+    if (!token) return { code: -1, msg: '无法获取飞书访问令牌' };
+    const url = `https://open.feishu.cn/open-apis${endpoint}`;
+    const defaultHeaders = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
+    try {
+        const response = await fetch(url, { ...options, headers: { ...defaultHeaders, ...options.headers } });
+        return await response.json();
+    } catch (error) { return { code: -1, msg: error.message }; }
+}
+
+async function createHumanRecord(data) {
+    const fields = { name: data.name, contact: data.phone, skills: data.skills, industry: data.industry || '', price_range: data.priceRange || '', invite_code: data.pairCode, bio: data.bio || '', status: 'pending', created_at: new Date().toISOString() };
+    const result = await feishuRequest(`/bitable/v1/apps/${FEISHU_CONFIG.BASE_TOKEN}/tables/${FEISHU_CONFIG.TABLE_IDS.humans}/records`, { method: 'POST', body: JSON.stringify({ fields }) });
+    const humans = JSON.parse(localStorage.getItem('lobster_humans') || '[]');
+    humans.push({ ...data, feishu_record_id: result.data?.record?.record_id });
+    localStorage.setItem('lobster_humans', JSON.stringify(humans));
+    return result;
+}
+
+async function createLobsterRecord(data) {
+    const fields = { pair_code: data.pairCode, name: data.lobsterName, ai_tools: data.aiTools, style: data.style || '', abilities: data.abilities || '', status: 'active', created_at: new Date().toISOString() };
+    const result = await feishuRequest(`/bitable/v1/apps/${FEISHU_CONFIG.BASE_TOKEN}/tables/${FEISHU_CONFIG.TABLE_IDS.lobsters}/records`, { method: 'POST', body: JSON.stringify({ fields }) });
+    const lobsters = JSON.parse(localStorage.getItem('lobster_lobsters') || '[]');
+    lobsters.push({ ...data, feishu_record_id: result.data?.record?.record_id });
+    localStorage.setItem('lobster_lobsters', JSON.stringify(lobsters));
+    return result;
+}
+
+async function createComboRecord(combo) {
+    const fields = { pair_code: combo.pairCode, human_name: combo.human.name, human_skills: combo.human.skills, human_industry: combo.human.industry || '', human_price: combo.human.priceRange || '', human_contact: combo.human.phone || '', lobster_name: combo.lobster.name, lobster_tools: combo.lobster.aiTools, lobster_style: combo.lobster.style || '', efficiency: '+300%', status: 'active', created_at: new Date().toISOString() };
+    const result = await feishuRequest(`/bitable/v1/apps/${FEISHU_CONFIG.BASE_TOKEN}/tables/${FEISHU_CONFIG.TABLE_IDS.combos}/records`, { method: 'POST', body: JSON.stringify({ fields }) });
+    const combos = JSON.parse(localStorage.getItem('lobster_combos') || '[]');
+    combos.push({ ...combo, feishu_record_id: result.data?.record?.record_id });
+    localStorage.setItem('lobster_combos', JSON.stringify(combos));
+    return result;
+}
+
+async function getHumanByInviteCode(inviteCode) {
+    const result = await feishuRequest(`/bitable/v1/apps/${FEISHU_CONFIG.BASE_TOKEN}/tables/${FEISHU_CONFIG.TABLE_IDS.humans}/records/search`, { method: 'POST', body: JSON.stringify({ filter: { conditions: [{ field_name: 'invite_code', operator: 'is', value: [inviteCode] }] } }) });
+    if (result.code === 0 && result.data?.items?.length > 0) return { id: result.data.items[0].record_id, fields: result.data.items[0].fields };
+    return null;
+}
+
+async function getAllCombos() {
+    const result = await feishuRequest(`/bitable/v1/apps/${FEISHU_CONFIG.BASE_TOKEN}/tables/${FEISHU_CONFIG.TABLE_IDS.combos}/records`, { method: 'GET' });
+    if (result.code === 0 && result.data?.items) {
+        return result.data.items.map(record => ({
+            id: record.record_id, pairCode: record.fields.pair_code || '', human: { name: record.fields.human_name || '', skills: record.fields.human_skills || '', industry: record.fields.human_industry || '', priceRange: record.fields.human_price || '', phone: record.fields.human_contact || '' }, lobster: { name: record.fields.lobster_name || '', aiTools: record.fields.lobster_tools || '', style: record.fields.lobster_style || '' }, createdAt: record.fields.created_at || record.created_time
+        }));
+    }
+    return [];
+}
+
+async function getAllHumans() {
+    const result = await feishuRequest(`/bitable/v1/apps/${FEISHU_CONFIG.BASE_TOKEN}/tables/${FEISHU_CONFIG.TABLE_IDS.humans}/records`, { method: 'GET' });
+    if (result.code === 0 && result.data?.items) {
+        return result.data.items.map(record => ({ id: record.record_id, name: record.fields.name || '', phone: record.fields.contact || '', skills: record.fields.skills || '', industry: record.fields.industry || '', priceRange: record.fields.price_range || '', pairCode: record.fields.invite_code || '', bio: record.fields.bio || '', createdAt: record.fields.created_at || record.created_time }));
+    }
+    return [];
+}
+
+async function getAllLobsters() {
+    const result = await feishuRequest(`/bitable/v1/apps/${FEISHU_CONFIG.BASE_TOKEN}/tables/${FEISHU_CONFIG.TABLE_IDS.lobsters}/records`, { method: 'GET' });
+    if (result.code === 0 && result.data?.items) {
+        return result.data.items.map(record => ({ id: record.record_id, pairCode: record.fields.pair_code || '', name: record.fields.name || '', aiTools: record.fields.ai_tools || '', style: record.fields.style || '', abilities: record.fields.abilities || '', createdAt: record.fields.created_at || record.created_time }));
+    }
+    return [];
+}
+
+async function deleteComboRecord(recordId) { return await feishuRequest(`/bitable/v1/apps/${FEISHU_CONFIG.BASE_TOKEN}/tables/${FEISHU_CONFIG.TABLE_IDS.combos}/records/${recordId}`, { method: 'DELETE' }); }
+async function deleteHumanRecord(recordId) { return await feishuRequest(`/bitable/v1/apps/${FEISHU_CONFIG.BASE_TOKEN}/tables/${FEISHU_CONFIG.TABLE_IDS.humans}/records/${recordId}`, { method: 'DELETE' }); }
+async function deleteLobsterRecord(recordId) { return await feishuRequest(`/bitable/v1/apps/${FEISHU_CONFIG.BASE_TOKEN}/tables/${FEISHU_CONFIG.TABLE_IDS.lobsters}/records/${recordId}`, { method: 'DELETE' }); }
+
+window.FEISHU_CONFIG = FEISHU_CONFIG;
+window.getFeishuToken = getFeishuToken;
+window.feishuRequest = feishuRequest;
+window.createHumanRecord = createHumanRecord;
+window.createLobsterRecord = createLobsterRecord;
+window.createComboRecord = createComboRecord;
+window.getHumanByInviteCode = getHumanByInviteCode;
+window.getAllCombos = getAllCombos;
+window.getAllHumans = getAllHumans;
+window.getAllLobsters = getAllLobsters;
+window.deleteComboRecord = deleteComboRecord;
+window.deleteHumanRecord = deleteHumanRecord;
+window.deleteLobsterRecord = deleteLobsterRecord;
+    </script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        lobster: { 50: '#fff7f0', 100: '#ffe8db', 200: '#ffd0b8', 300: '#ffad86', 400: '#ff8a54', 500: '#f87140', 600: '#e85d2d', 700: '#c9461f', 800: '#a6381c', 900: '#87321c' }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        * { font-family: 'Noto Sans SC', sans-serif; }
+        @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+        @keyframes pulse-glow { 0%, 100% { box-shadow: 0 0 20px rgba(248, 113, 64, 0.3); } 50% { box-shadow: 0 0 40px rgba(248, 113, 64, 0.6); } }
+        @keyframes shimmer { 0% { background-position: -200% center; } 100% { background-position: 200% center; } }
+        @keyframes blob { 0%, 100% { border-radius: 60% 40% 30% 70% / 60% 30% 70% 40%; } 50% { border-radius: 30% 60% 70% 40% / 50% 60% 30% 60%; } }
+        .animate-float { animation: float 6s ease-in-out infinite; }
+        .animate-float-delay { animation: float 6s ease-in-out 2s infinite; }
+        .animate-pulse-glow { animation: pulse-glow 2s ease-in-out infinite; }
+        .animate-blob { animation: blob 8s ease-in-out infinite; }
+        .shimmer-text { background: linear-gradient(90deg, #f87140, #fb923c, #f87140); background-size: 200% auto; -webkit-background-clip: text; -webkit-text-fill-color: transparent; animation: shimmer 3s linear infinite; }
+        .glass-card { background: rgba(255, 255, 255, 0.7); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid rgba(255, 255, 255, 0.3); }
+        .glass-dark { background: rgba(30, 30, 40, 0.6); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+        @keyframes slideIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+        .animate-slideIn { animation: slideIn 0.3s ease-out; }
+        .section-hidden { display: none !important; }
+    </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-orange-50 via-rose-50 to-amber-50">
+    <!-- 浮动装饰 -->
+    <div class="fixed inset-0 overflow-hidden pointer-events-none">
+        <div class="absolute top-20 left-10 w-72 h-72 bg-gradient-to-br from-orange-200/40 to-red-200/40 rounded-full blur-3xl animate-blob"></div>
+        <div class="absolute top-40 right-20 w-96 h-96 bg-gradient-to-br from-red-200/30 to-orange-200/30 rounded-full blur-3xl animate-blob" style="animation-delay: 2s;"></div>
+        <div class="absolute bottom-20 left-1/3 w-80 h-80 bg-gradient-to-br from-amber-200/30 to-rose-200/30 rounded-full blur-3xl animate-blob" style="animation-delay: 4s;"></div>
+    </div>
+
+    <!-- 顶部固定导航 -->
+    <nav class="glass-card sticky top-0 z-50 shadow-lg">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between items-center h-16 md:h-20">
+                <div class="flex items-center gap-3">
+                    <span class="text-3xl">🦞</span>
+                    <span class="text-xl font-black bg-gradient-to-r from-lobster-600 to-orange-500 bg-clip-text text-transparent">龙虾搭档</span>
+                </div>
+                <!-- 导航标签 -->
+                <div class="hidden md:flex items-center gap-1 bg-gray-100 rounded-full p-1">
+                    <button onclick="switchModule('home')" id="navHome" class="px-5 py-2 rounded-full font-medium text-sm transition-all bg-gradient-to-r from-lobster-500 to-orange-500 text-white">
+                        🏠 主页/注册
+                    </button>
+                    <button onclick="switchModule('jobs')" id="navJobs" class="px-5 py-2 rounded-full font-medium text-sm transition-all text-gray-600 hover:bg-white">
+                        💼 雇主入口
+                    </button>
+                    <button onclick="switchModule('admin')" id="navAdmin" class="px-5 py-2 rounded-full font-medium text-sm transition-all text-gray-600 hover:bg-white">
+                        ⚙️ 管理后台
+                    </button>
+                </div>
+                <button class="md:hidden text-lobster-600" onclick="toggleMobileMenu()">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- 移动端菜单 -->
+    <div id="mobileMenu" class="hidden fixed inset-0 z-40 glass-dark md:hidden">
+        <div class="flex flex-col items-center justify-center h-full space-y-6">
+            <button onclick="switchModule('home'); toggleMobileMenu();" class="text-2xl text-white font-medium">🏠 主页/注册</button>
+            <button onclick="switchModule('jobs'); toggleMobileMenu();" class="text-2xl text-white font-medium">💼 雇主入口</button>
+            <button onclick="switchModule('admin'); toggleMobileMenu();" class="text-2xl text-white font-medium">⚙️ 管理后台</button>
+            <button class="text-white/60 mt-8" onclick="toggleMobileMenu()">关闭</button>
+        </div>
+    </div>
+
+    <!-- ==================== 模块1：主页/注册 ==================== -->
+    <section id="moduleHome" class="module-section">
+        <!-- Hero区域 -->
+        <section class="relative pt-12 pb-20 md:pt-20 md:pb-32">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="grid lg:grid-cols-2 gap-12 items-center">
+                    <div class="space-y-8 text-center lg:text-left">
+                        <div class="inline-flex items-center gap-2 px-4 py-2 bg-lobster-100 rounded-full text-lobster-700 font-medium">
+                            <span class="relative flex h-2 w-2">
+                                <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-lobster-400 opacity-75"></span>
+                                <span class="relative inline-flex rounded-full h-2 w-2 bg-lobster-500"></span>
+                            </span>
+                            全新求职/接单模式
+                        </div>
+                        <h1 class="text-4xl md:text-5xl lg:text-6xl font-black leading-tight">
+                            <span class="text-gray-800">人类专家</span><br>
+                            <span class="shimmer-text">带着AI龙虾去工作</span>
+                        </h1>
+                        <p class="text-lg md:text-xl text-gray-600 max-w-xl mx-auto lg:mx-0 leading-relaxed">
+                            独特的人机协作组合，让您的专业能力<span class="text-lobster-600 font-semibold">倍增10倍</span>。
+                            龙虾AI帮您处理重复工作，您专注核心价值。
+                        </p>
+                        <div class="flex flex-col sm:flex-row gap-4 justify-center lg:justify-start">
+                            <a href="#register" class="px-8 py-4 bg-gradient-to-r from-lobster-500 to-orange-500 text-white rounded-2xl font-bold text-lg shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1 flex items-center justify-center gap-2">
+                                <span>免费注册</span>
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path></svg>
+                            </a>
+                            <a href="#how-it-works" class="px-8 py-4 border-2 border-lobster-300 text-lobster-600 rounded-2xl font-bold text-lg hover:bg-lobster-50 transition-all duration-300">了解更多</a>
+                        </div>
+                        <div class="flex justify-center lg:justify-start gap-6 md:gap-10 pt-4">
+                            <div class="text-center"><div class="text-2xl md:text-3xl font-bold text-gray-800">2,500+</div><div class="text-sm text-gray-500">注册专家</div></div>
+                            <div class="text-center"><div class="text-2xl md:text-3xl font-bold text-gray-800">98%</div><div class="text-sm text-gray-500">好评率</div></div>
+                            <div class="text-center"><div class="text-2xl md:text-3xl font-bold text-gray-800">3x</div><div class="text-sm text-gray-500">接单效率</div></div>
+                        </div>
+                    </div>
+                    <div class="relative flex justify-center">
+                        <div class="relative">
+                            <div class="text-[180px] md:text-[220px] animate-float select-none">🦞</div>
+                            <div class="absolute -top-4 -right-4 bg-white rounded-2xl shadow-xl p-4 animate-float-delay">
+                                <div class="flex items-center gap-2"><span class="text-2xl">🤖</span><div><div class="font-bold text-gray-800">AI加持</div><div class="text-xs text-gray-500">效率提升10x</div></div></div>
+                            </div>
+                            <div class="absolute -bottom-2 -left-8 bg-white rounded-2xl shadow-xl p-4 animate-float">
+                                <div class="flex items-center gap-2"><span class="text-2xl">💼</span><div><div class="font-bold text-gray-800">专业人类</div><div class="text-xs text-gray-500">行业专家</div></div></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 工作原理 -->
+        <section id="how-it-works" class="py-20 bg-white">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="text-center mb-16">
+                    <h2 class="text-3xl md:text-4xl font-black text-gray-800 mb-4">如何成为<span class="text-lobster-500">龙虾搭档</span>？</h2>
+                    <p class="text-gray-600 text-lg max-w-2xl mx-auto">三步开启您的AI增强职业生涯</p>
+                </div>
+                <div class="grid md:grid-cols-3 gap-8">
+                    <div class="relative bg-gradient-to-br from-orange-50 to-amber-50 rounded-3xl p-8 border border-orange-100 hover:shadow-xl transition-all duration-300 hover:-translate-y-2 group">
+                        <div class="absolute -top-4 left-8 w-12 h-12 bg-gradient-to-br from-lobster-500 to-orange-500 rounded-xl flex items-center justify-center text-white font-black text-xl shadow-lg group-hover:scale-110 transition-transform">1</div>
+                        <div class="text-5xl mb-6 mt-4">👤</div>
+                        <h3 class="text-xl font-bold text-gray-800 mb-3">注册成为专家</h3>
+                        <p class="text-gray-600">填写您的基本信息、技能专长和工作偏好，告诉我们您擅长什么。</p>
+                    </div>
+                    <div class="relative bg-gradient-to-br from-red-50 to-rose-50 rounded-3xl p-8 border border-red-100 hover:shadow-xl transition-all duration-300 hover:-translate-y-2 group">
+                        <div class="absolute -top-4 left-8 w-12 h-12 bg-gradient-to-br from-lobster-500 to-red-500 rounded-xl flex items-center justify-center text-white font-black text-xl shadow-lg group-hover:scale-110 transition-transform">2</div>
+                        <div class="text-5xl mb-6 mt-4">🦞</div>
+                        <h3 class="text-xl font-bold text-gray-800 mb-3">配对你的龙虾</h3>
+                        <p class="text-gray-600">选择或被分配一个AI龙虾，它将学习您的风格，成为您的专属助手。</p>
+                    </div>
+                    <div class="relative bg-gradient-to-br from-amber-50 to-yellow-50 rounded-3xl p-8 border border-amber-100 hover:shadow-xl transition-all duration-300 hover:-translate-y-2 group">
+                        <div class="absolute -top-4 left-8 w-12 h-12 bg-gradient-to-br from-orange-500 to-amber-500 rounded-xl flex items-center justify-center text-white font-black text-xl shadow-lg group-hover:scale-110 transition-transform">3</div>
+                        <div class="text-5xl mb-6 mt-4">🚀</div>
+                        <h3 class="text-xl font-bold text-gray-800 mb-3">开始接单赚钱</h3>
+                        <p class="text-gray-600">生成专属组合简历，展示您的人类+AI双重能力，开始接单！</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 组合简历预览 -->
+        <section class="py-20 bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 relative overflow-hidden">
+            <div class="absolute inset-0 opacity-20">
+                <div class="absolute top-0 left-1/4 w-96 h-96 bg-lobster-500 rounded-full blur-3xl"></div>
+                <div class="absolute bottom-0 right-1/4 w-96 h-96 bg-orange-500 rounded-full blur-3xl"></div>
+            </div>
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
+                <div class="text-center mb-16">
+                    <h2 class="text-3xl md:text-4xl font-black text-white mb-4">什么是<span class="text-lobster-400">组合简历</span>？</h2>
+                    <p class="text-gray-400 text-lg max-w-2xl mx-auto">人类专家 + AI龙虾 = 完整的服务能力展示</p>
+                </div>
+                <div class="max-w-4xl mx-auto">
+                    <div class="glass-dark rounded-3xl p-8 md:p-12 border border-white/10">
+                        <div class="flex flex-col md:flex-row gap-8 items-center">
+                            <div class="flex-1 text-center">
+                                <div class="w-24 h-24 mx-auto mb-4 bg-gradient-to-br from-blue-400 to-blue-600 rounded-2xl flex items-center justify-center text-5xl shadow-lg">👨‍💻</div>
+                                <h3 class="text-xl font-bold text-white mb-2">张明</h3>
+                                <p class="text-blue-300 font-medium mb-4">全栈工程师</p>
+                                <div class="flex flex-wrap justify-center gap-2">
+                                    <span class="px-3 py-1 bg-blue-500/20 text-blue-300 rounded-full text-sm">React</span>
+                                    <span class="px-3 py-1 bg-blue-500/20 text-blue-300 rounded-full text-sm">Node.js</span>
+                                    <span class="px-3 py-1 bg-blue-500/20 text-blue-300 rounded-full text-sm">Python</span>
+                                </div>
+                            </div>
+                            <div class="flex flex-col items-center">
+                                <div class="text-4xl mb-2 animate-pulse-glow rounded-full p-4 bg-lobster-500/20">🦞</div>
+                                <div class="text-sm text-gray-400 mb-2">配对码</div>
+                                <div class="font-mono font-bold text-2xl text-lobster-400">LX-8K3M9</div>
+                                <div class="mt-4 px-4 py-2 bg-lobster-500/20 text-lobster-300 rounded-lg text-sm">效率 +300%</div>
+                            </div>
+                            <div class="flex-1 text-center">
+                                <div class="w-24 h-24 mx-auto mb-4 bg-gradient-to-br from-lobster-400 to-orange-500 rounded-2xl flex items-center justify-center text-5xl shadow-lg">🤖</div>
+                                <h3 class="text-xl font-bold text-white mb-2">小虾</h3>
+                                <p class="text-lobster-300 font-medium mb-4">代码审查助手</p>
+                                <div class="flex flex-wrap justify-center gap-2">
+                                    <span class="px-3 py-1 bg-lobster-500/20 text-lobster-300 rounded-full text-sm">自动测试</span>
+                                    <span class="px-3 py-1 bg-lobster-500/20 text-lobster-300 rounded-full text-sm">Bug追踪</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="mt-8 pt-8 border-t border-white/10">
+                            <div class="flex flex-wrap justify-center gap-4 text-center">
+                                <div><div class="text-2xl font-bold text-white">¥2000-5000</div><div class="text-sm text-gray-400">单项目报价</div></div>
+                                <div class="w-px h-12 bg-white/20"></div>
+                                <div><div class="text-2xl font-bold text-white">24h</div><div class="text-sm text-gray-400">平均响应</div></div>
+                                <div class="w-px h-12 bg-white/20"></div>
+                                <div><div class="text-2xl font-bold text-white">50+</div><div class="text-sm text-gray-400">完成项目</div></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 注册区域 -->
+        <section id="register" class="py-20 bg-gradient-to-br from-orange-50 via-rose-50 to-amber-50">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="text-center mb-16">
+                    <h2 class="text-3xl md:text-4xl font-black text-gray-800 mb-4">开启你的<span class="text-lobster-500">龙虾搭档</span>之旅</h2>
+                    <p class="text-gray-600 text-lg max-w-2xl mx-auto">选择注册类型，开启AI增强的专业生涯</p>
+                </div>
+                <div class="flex justify-center mb-12">
+                    <div class="inline-flex bg-white rounded-2xl p-2 shadow-lg">
+                        <button id="tabHuman" onclick="switchTab('human')" class="px-6 py-3 rounded-xl font-semibold transition-all duration-300 bg-gradient-to-r from-lobster-500 to-orange-500 text-white">👤 我是专家</button>
+                        <button id="tabLobster" onclick="switchTab('lobster')" class="px-6 py-3 rounded-xl font-semibold transition-all duration-300 text-gray-600 hover:bg-gray-100">🦞 我要配龙虾</button>
+                    </div>
+                </div>
+                <!-- 人类注册表单 -->
+                <div id="formHuman" class="max-w-2xl mx-auto">
+                    <div class="glass-card rounded-3xl p-8 md:p-10 shadow-xl">
+                        <h3 class="text-2xl font-bold text-gray-800 mb-8 text-center">👤 专家信息登记</h3>
+                        <form id="humanForm" class="space-y-6">
+                            <div class="grid md:grid-cols-2 gap-6">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">姓名 *</label><input type="text" name="name" required class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none" placeholder="您的姓名"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">联系方式 *</label><input type="tel" name="phone" required class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none" placeholder="手机号/微信"></div>
+                            </div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-2">核心技能 *</label><input type="text" name="skills" required class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none" placeholder="如：UI设计、前端开发、品牌策划"></div>
+                            <div class="grid md:grid-cols-2 gap-6">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">所属行业 *</label><select name="industry" required class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none bg-white"><option value="">选择行业</option><option value="科技">科技/互联网</option><option value="金融">金融/银行</option><option value="教育">教育培训</option><option value="医疗">医疗健康</option><option value="零售">零售/电商</option><option value="媒体">媒体/广告</option><option value="制造">制造业</option><option value="咨询">咨询/顾问</option><option value="其他">其他</option></select></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">收费区间 *</label><select name="priceRange" required class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none bg-white"><option value="">选择报价</option><option value="1000-3000">¥1,000 - ¥3,000</option><option value="3000-5000">¥3,000 - ¥5,000</option><option value="5000-10000">¥5,000 - ¥10,000</option><option value="10000-20000">¥10,000 - ¥20,000</option><option value="20000+">¥20,000+</option></select></div>
+                            </div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-2">个人简介</label><textarea name="bio" rows="3" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none resize-none" placeholder="简单介绍一下您的经验和优势..."></textarea></div>
+                            <button type="submit" class="w-full py-4 bg-gradient-to-r from-lobster-500 to-orange-500 text-white rounded-xl font-bold text-lg shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-0.5">注册专家 → 生成配对码</button>
+                        </form>
+                    </div>
+                </div>
+                <!-- 龙虾注册表单 -->
+                <div id="formLobster" class="max-w-2xl mx-auto hidden">
+                    <div class="glass-card rounded-3xl p-8 md:p-10 shadow-xl">
+                        <h3 class="text-2xl font-bold text-gray-800 mb-8 text-center">🦞 龙虾AI配对</h3>
+                        <form id="lobsterForm" class="space-y-6">
+                            <div class="grid md:grid-cols-2 gap-6">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">配对码 *</label><input type="text" name="pairCode" required class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none font-mono" placeholder="您的6位配对码"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">龙虾名字 *</label><input type="text" name="lobsterName" required class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none" placeholder="给AI龙虾起个名字"></div>
+                            </div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-2">AI工具/能力 *</label><input type="text" name="aiTools" required class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none" placeholder="如：GPT-4、Midjourney、Copilot"></div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-2">协作风格</label><select name="style" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none bg-white"><option value="高效">⚡ 高效型 - 快速响应，简洁输出</option><option value="详细">📝 详细型 - 深入分析，完整报告</option><option value="创意">💡 创意型 - 脑洞大开，突破常规</option><option value="严谨">✅ 严谨型 - 逻辑严密，质量优先</option></select></div>
+                            <div><label class="block text-sm font-medium text-gray-700 mb-2">特殊能力</label><textarea name="abilities" rows="2" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none resize-none" placeholder="描述龙虾AI的特殊能力或加成效果..."></textarea></div>
+                            <button type="submit" class="w-full py-4 bg-gradient-to-r from-lobster-500 to-orange-500 text-white rounded-xl font-bold text-lg shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-0.5">🦞 生成组合简历</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 组合简历展示 -->
+        <section id="comboResult" class="py-20 bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 hidden">
+            <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="text-center mb-12">
+                    <div class="text-6xl mb-4">🎉</div>
+                    <h2 class="text-3xl md:text-4xl font-black text-white mb-4">组合简历已生成！</h2>
+                    <p class="text-gray-400">一键复制，分享给雇主或上传到平台</p>
+                </div>
+                <div class="glass-dark rounded-3xl p-8 md:p-12 border border-white/10 relative overflow-hidden">
+                    <div class="absolute top-0 right-0 w-64 h-64 bg-lobster-500/20 rounded-full blur-3xl"></div>
+                    <div class="relative">
+                        <div class="flex justify-center mb-8">
+                            <div class="inline-flex items-center gap-3 px-6 py-3 bg-lobster-500/20 rounded-full">
+                                <span class="text-lobster-400 font-medium">配对码：</span>
+                                <span id="displayPairCode" class="font-mono font-bold text-2xl text-lobster-400">---</span>
+                                <button onclick="copyCode()" class="text-lobster-400 hover:text-white transition-colors"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg></button>
+                            </div>
+                        </div>
+                        <div class="flex flex-col lg:flex-row gap-8 items-center">
+                            <div class="flex-1 text-center lg:text-left">
+                                <div class="w-28 h-28 mx-auto lg:mx-0 mb-4 bg-gradient-to-br from-blue-400 to-blue-600 rounded-2xl flex items-center justify-center text-6xl shadow-lg">👨‍💼</div>
+                                <h3 id="displayHumanName" class="text-2xl font-bold text-white mb-1">专家姓名</h3>
+                                <p id="displayHumanSkills" class="text-blue-300 font-medium mb-4">专业技能</p>
+                                <div id="displayHumanTags" class="flex flex-wrap justify-center lg:justify-start gap-2 mb-4"></div>
+                                <p id="displayHumanBio" class="text-gray-400 text-sm">个人简介</p>
+                            </div>
+                            <div class="flex flex-col items-center">
+                                <div class="text-5xl mb-2 animate-bounce">🦞</div>
+                                <div class="px-4 py-2 bg-green-500/20 text-green-400 rounded-lg text-sm font-medium">✅ 已配对</div>
+                            </div>
+                            <div class="flex-1 text-center lg:text-right">
+                                <div class="w-28 h-28 mx-auto lg:mx-0 mb-4 bg-gradient-to-br from-lobster-400 to-orange-500 rounded-2xl flex items-center justify-center text-6xl shadow-lg">🤖</div>
+                                <h3 id="displayLobsterName" class="text-2xl font-bold text-white mb-1">龙虾名字</h3>
+                                <p id="displayLobsterTools" class="text-lobster-300 font-medium mb-4">AI工具</p>
+                                <div id="displayLobsterTags" class="flex flex-wrap justify-center lg:justify-end gap-2 mb-4"></div>
+                                <p id="displayLobsterStyle" class="text-gray-400 text-sm">协作风格</p>
+                            </div>
+                        </div>
+                        <div class="mt-10 pt-8 border-t border-white/10">
+                            <div class="grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
+                                <div><div class="text-xl font-bold text-white" id="displayPrice">¥0</div><div class="text-sm text-gray-400">报价范围</div></div>
+                                <div><div class="text-xl font-bold text-white" id="displayIndustry">-</div><div class="text-sm text-gray-400">所属行业</div></div>
+                                <div><div class="text-xl font-bold text-green-400">+300%</div><div class="text-sm text-gray-400">效率提升</div></div>
+                                <div><div class="text-xl font-bold text-lobster-400">24h</div><div class="text-sm text-gray-400">响应时间</div></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="mt-8 flex flex-col sm:flex-row gap-4 justify-center">
+                    <button onclick="copyFullResume()" class="px-8 py-4 bg-gradient-to-r from-lobster-500 to-orange-500 text-white rounded-xl font-bold text-lg shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-0.5 flex items-center justify-center gap-2"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>一键复制简历</button>
+                    <button onclick="resetForm()" class="px-8 py-4 border-2 border-white/30 text-white rounded-xl font-bold hover:bg-white/10 transition-all">再创建一组</button>
+                </div>
+            </div>
+        </section>
+    </section>
+
+    <!-- ==================== 模块2：雇主入口 ==================== -->
+    <section id="moduleJobs" class="module-section section-hidden">
+        <!-- Hero -->
+        <section class="py-16 md:py-24 text-center relative">
+            <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="text-6xl md:text-8xl mb-6 animate-float">🦞</div>
+                <h1 class="text-3xl md:text-5xl font-black text-gray-800 mb-4">找到你的<span class="text-lobster-500">完美搭档</span></h1>
+                <p class="text-lg md:text-xl text-gray-600 max-w-2xl mx-auto">人类专家 + AI龙虾 = 10倍效率提升<br class="hidden md:block">轻松找到适合您项目的超强组合</p>
+            </div>
+        </section>
+
+        <!-- 筛选区域 -->
+        <section class="py-8">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="bg-white rounded-3xl p-6 md:p-8 shadow-lg border border-gray-100">
+                    <div class="flex flex-col lg:flex-row gap-4">
+                        <div class="flex-1 relative">
+                            <input type="text" id="jobsSearchInput" placeholder="搜索技能、专家名、配对码..." class="w-full pl-12 pr-4 py-4 rounded-2xl border-2 border-gray-100 focus:border-lobster-400 focus:ring-4 focus:ring-lobster-100 transition-all outline-none text-lg">
+                            <svg class="absolute left-4 top-1/2 -translate-y-1/2 w-6 h-6 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                        </div>
+                        <select id="jobsFilterIndustry" class="px-5 py-4 rounded-2xl border-2 border-gray-100 focus:border-lobster-400 outline-none bg-white text-lg min-w-[160px]">
+                            <option value="">全行业</option><option value="科技">科技/互联网</option><option value="金融">金融/银行</option><option value="教育">教育培训</option><option value="医疗">医疗健康</option><option value="零售">零售/电商</option><option value="媒体">媒体/广告</option><option value="制造">制造业</option><option value="咨询">咨询/顾问</option>
+                        </select>
+                        <select id="jobsFilterPrice" class="px-5 py-4 rounded-2xl border-2 border-gray-100 focus:border-lobster-400 outline-none bg-white text-lg min-w-[180px]">
+                            <option value="">全部价格</option><option value="0-3000">¥1,000-3,000</option><option value="3000-5000">¥3,000-5,000</option><option value="5000-10000">¥5,000-10,000</option><option value="10000+">¥10,000+</option>
+                        </select>
+                        <label class="flex items-center gap-3 px-5 py-4 bg-gray-50 rounded-2xl cursor-pointer hover:bg-gray-100 transition-colors">
+                            <input type="checkbox" id="jobsFilterPaired" class="w-5 h-5 rounded border-gray-300 text-lobster-500 focus:ring-lobster-400"><span class="text-gray-700 whitespace-nowrap">只看已配对</span>
+                        </label>
+                    </div>
+                    <div class="mt-6 flex flex-wrap gap-2">
+                        <span class="text-sm text-gray-500 mr-2">热门技能：</span>
+                        <button onclick="jobsQuickFilter('前端开发')" class="px-4 py-2 bg-gray-100 hover:bg-lobster-100 text-gray-700 hover:text-lobster-700 rounded-full text-sm transition-colors">前端开发</button>
+                        <button onclick="jobsQuickFilter('UI设计')" class="px-4 py-2 bg-gray-100 hover:bg-lobster-100 text-gray-700 hover:text-lobster-700 rounded-full text-sm transition-colors">UI设计</button>
+                        <button onclick="jobsQuickFilter('数据分析')" class="px-4 py-2 bg-gray-100 hover:bg-lobster-100 text-gray-700 hover:text-lobster-700 rounded-full text-sm transition-colors">数据分析</button>
+                        <button onclick="jobsQuickFilter('品牌策划')" class="px-4 py-2 bg-gray-100 hover:bg-lobster-100 text-gray-700 hover:text-lobster-700 rounded-full text-sm transition-colors">品牌策划</button>
+                        <button onclick="jobsQuickFilter('视频制作')" class="px-4 py-2 bg-gray-100 hover:bg-lobster-100 text-gray-700 hover:text-lobster-700 rounded-full text-sm transition-colors">视频制作</button>
+                        <button onclick="jobsQuickFilter('文案写作')" class="px-4 py-2 bg-gray-100 hover:bg-lobster-100 text-gray-700 hover:text-lobster-700 rounded-full text-sm transition-colors">文案写作</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 组合列表 -->
+        <section class="py-8 pb-20">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="flex justify-between items-center mb-6">
+                    <div class="text-gray-600">共找到 <span id="jobsResultCount" class="font-bold text-lobster-600">0</span> 个组合</div>
+                    <div class="flex items-center gap-2 text-sm text-gray-500">
+                        <span>排序：</span>
+                        <select id="jobsSortBy" class="bg-transparent outline-none font-medium">
+                            <option value="newest">最新优先</option><option value="price-low">价格从低到高</option><option value="price-high">价格从高到低</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="jobsComboGrid" class="grid md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
+                <div id="jobsEmptyState" class="hidden text-center py-20">
+                    <div class="text-8xl mb-6">🔍</div>
+                    <h3 class="text-2xl font-bold text-gray-800 mb-3">没有找到符合条件的组合</h3>
+                    <p class="text-gray-500 mb-6">试试调整筛选条件，或浏览全部组合</p>
+                    <button onclick="jobsClearFilters()" class="px-6 py-3 bg-lobster-500 text-white rounded-xl font-medium hover:bg-lobster-600 transition-colors">清除筛选</button>
+                </div>
+                <!-- 示例卡片 -->
+                <div id="jobsDemoCards" class="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    <div class="bg-white rounded-3xl overflow-hidden shadow-lg border border-gray-100 hover:shadow-xl hover:-translate-y-1 transition-all duration-300">
+                        <div class="h-2 bg-gradient-to-r from-lobster-500 to-orange-500"></div>
+                        <div class="p-6">
+                            <div class="flex items-center justify-between mb-6">
+                                <div class="flex items-center gap-3"><div class="w-14 h-14 bg-gradient-to-br from-blue-400 to-blue-600 rounded-2xl flex items-center justify-center text-3xl shadow-md">👨‍💻</div><div><h3 class="font-bold text-gray-800">李明</h3><p class="text-blue-500 text-sm">全栈工程师</p></div></div>
+                                <span class="px-3 py-1 bg-lobster-100 text-lobster-600 rounded-full text-xs font-medium">LX-A7K2M</span>
+                            </div>
+                            <div class="flex items-center gap-3 p-4 bg-gradient-to-br from-lobster-50 to-orange-50 rounded-2xl mb-6">
+                                <div class="w-12 h-12 bg-gradient-to-br from-lobster-400 to-orange-500 rounded-xl flex items-center justify-center text-2xl shadow-md">🤖</div>
+                                <div class="flex-1"><div class="font-bold text-gray-800">小虾一号</div><div class="text-lobster-600 text-sm">GPT-4 · Copilot</div></div>
+                                <div class="text-green-500 text-sm font-medium">+300%</div>
+                            </div>
+                            <div class="flex flex-wrap gap-2 mb-6"><span class="px-3 py-1 bg-blue-50 text-blue-600 rounded-lg text-sm">React</span><span class="px-3 py-1 bg-blue-50 text-blue-600 rounded-lg text-sm">Node.js</span><span class="px-3 py-1 bg-purple-50 text-purple-600 rounded-lg text-sm">Python</span></div>
+                            <div class="flex justify-between items-center pt-4 border-t border-gray-100">
+                                <div><div class="text-2xl font-bold text-lobster-600">¥3-8K</div><div class="text-gray-400 text-sm">单项目</div></div>
+                                <button onclick="jobsOpenContact('demo1')" class="px-5 py-2.5 bg-gradient-to-r from-lobster-500 to-orange-500 text-white rounded-xl font-medium hover:shadow-lg transition-all">立即联系</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-3xl overflow-hidden shadow-lg border border-gray-100 hover:shadow-xl hover:-translate-y-1 transition-all duration-300">
+                        <div class="h-2 bg-gradient-to-r from-pink-500 to-rose-500"></div>
+                        <div class="p-6">
+                            <div class="flex items-center justify-between mb-6">
+                                <div class="flex items-center gap-3"><div class="w-14 h-14 bg-gradient-to-br from-pink-400 to-rose-500 rounded-2xl flex items-center justify-center text-3xl shadow-md">👩‍🎨</div><div><h3 class="font-bold text-gray-800">王芳</h3><p class="text-pink-500 text-sm">UI/UX设计师</p></div></div>
+                                <span class="px-3 py-1 bg-lobster-100 text-lobster-600 rounded-full text-xs font-medium">LX-B3N8P</span>
+                            </div>
+                            <div class="flex items-center gap-3 p-4 bg-gradient-to-br from-lobster-50 to-orange-50 rounded-2xl mb-6">
+                                <div class="w-12 h-12 bg-gradient-to-br from-lobster-400 to-orange-500 rounded-xl flex items-center justify-center text-2xl shadow-md">🤖</div>
+                                <div class="flex-1"><div class="font-bold text-gray-800">画虾</div><div class="text-lobster-600 text-sm">Midjourney · SD</div></div>
+                                <div class="text-green-500 text-sm font-medium">+500%</div>
+                            </div>
+                            <div class="flex flex-wrap gap-2 mb-6"><span class="px-3 py-1 bg-pink-50 text-pink-600 rounded-lg text-sm">Figma</span><span class="px-3 py-1 bg-pink-50 text-pink-600 rounded-lg text-sm">UI设计</span></div>
+                            <div class="flex justify-between items-center pt-4 border-t border-gray-100">
+                                <div><div class="text-2xl font-bold text-lobster-600">¥5-15K</div><div class="text-gray-400 text-sm">单项目</div></div>
+                                <button onclick="jobsOpenContact('demo2')" class="px-5 py-2.5 bg-gradient-to-r from-lobster-500 to-orange-500 text-white rounded-xl font-medium hover:shadow-lg transition-all">立即联系</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-3xl overflow-hidden shadow-lg border border-gray-100 hover:shadow-xl hover:-translate-y-1 transition-all duration-300">
+                        <div class="h-2 bg-gradient-to-r from-green-500 to-emerald-500"></div>
+                        <div class="p-6">
+                            <div class="flex items-center justify-between mb-6">
+                                <div class="flex items-center gap-3"><div class="w-14 h-14 bg-gradient-to-br from-green-400 to-emerald-500 rounded-2xl flex items-center justify-center text-3xl shadow-md">📊</div><div><h3 class="font-bold text-gray-800">张伟</h3><p class="text-green-500 text-sm">数据分析师</p></div></div>
+                                <span class="px-3 py-1 bg-lobster-100 text-lobster-600 rounded-full text-xs font-medium">LX-C5K1M</span>
+                            </div>
+                            <div class="flex items-center gap-3 p-4 bg-gradient-to-br from-lobster-50 to-orange-50 rounded-2xl mb-6">
+                                <div class="w-12 h-12 bg-gradient-to-br from-lobster-400 to-orange-500 rounded-xl flex items-center justify-center text-2xl shadow-md">🤖</div>
+                                <div class="flex-1"><div class="font-bold text-gray-800">数虾</div><div class="text-lobster-600 text-sm">Python · Tableau</div></div>
+                                <div class="text-green-500 text-sm font-medium">+400%</div>
+                            </div>
+                            <div class="flex flex-wrap gap-2 mb-6"><span class="px-3 py-1 bg-green-50 text-green-600 rounded-lg text-sm">Python</span><span class="px-3 py-1 bg-green-50 text-green-600 rounded-lg text-sm">SQL</span></div>
+                            <div class="flex justify-between items-center pt-4 border-t border-gray-100">
+                                <div><div class="text-2xl font-bold text-lobster-600">¥2-6K</div><div class="text-gray-400 text-sm">单项目</div></div>
+                                <button onclick="jobsOpenContact('demo3')" class="px-5 py-2.5 bg-gradient-to-r from-lobster-500 to-orange-500 text-white rounded-xl font-medium hover:shadow-lg transition-all">立即联系</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </section>
+
+    <!-- ==================== 模块3：管理后台 ==================== -->
+    <section id="moduleAdmin" class="module-section section-hidden">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+            <!-- 统计卡片 -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+                <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+                    <div class="flex items-center gap-4"><div class="w-12 h-12 bg-gradient-to-br from-blue-400 to-blue-600 rounded-xl flex items-center justify-center text-2xl">👨‍💼</div><div><div class="text-2xl font-bold text-gray-800" id="adminStatHumans">0</div><div class="text-sm text-gray-500">注册专家</div></div></div>
+                </div>
+                <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+                    <div class="flex items-center gap-4"><div class="w-12 h-12 bg-gradient-to-br from-lobster-400 to-orange-500 rounded-xl flex items-center justify-center text-2xl">🦞</div><div><div class="text-2xl font-bold text-gray-800" id="adminStatLobsters">0</div><div class="text-sm text-gray-500">注册龙虾</div></div></div>
+                </div>
+                <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+                    <div class="flex items-center gap-4"><div class="w-12 h-12 bg-gradient-to-br from-green-400 to-emerald-600 rounded-xl flex items-center justify-center text-2xl">🤝</div><div><div class="text-2xl font-bold text-gray-800" id="adminStatCombos">0</div><div class="text-sm text-gray-500">完成配对</div></div></div>
+                </div>
+                <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+                    <div class="flex items-center gap-4"><div class="w-12 h-12 bg-gradient-to-br from-purple-400 to-indigo-600 rounded-xl flex items-center justify-center text-2xl">📅</div><div><div class="text-2xl font-bold text-gray-800" id="adminStatToday">0</div><div class="text-sm text-gray-500">今日新增</div></div></div>
+                </div>
+            </div>
+
+            <!-- 搜索和筛选 -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 mb-8">
+                <div class="flex flex-col md:flex-row gap-4">
+                    <div class="flex-1 relative">
+                        <input type="text" id="adminSearchInput" placeholder="搜索姓名、配对码、技能..." class="w-full pl-12 pr-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 focus:ring-2 focus:ring-lobster-200 transition-all outline-none">
+                        <svg class="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                    </div>
+                    <select id="adminFilterIndustry" class="px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 outline-none bg-white">
+                        <option value="">全行业</option><option value="科技">科技/互联网</option><option value="金融">金融/银行</option><option value="教育">教育培训</option><option value="医疗">医疗健康</option><option value="零售">零售/电商</option><option value="媒体">媒体/广告</option><option value="制造">制造业</option><option value="咨询">咨询/顾问</option><option value="其他">其他</option>
+                    </select>
+                    <select id="adminFilterStatus" class="px-4 py-3 rounded-xl border border-gray-200 focus:border-lobster-500 outline-none bg-white">
+                        <option value="">全部状态</option><option value="paired">已配对</option><option value="unpaired">未配对</option>
+                    </select>
+                    <button onclick="adminExportData()" class="px-6 py-3 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-xl font-medium hover:shadow-lg transition-all flex items-center gap-2">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                        导出数据
+                    </button>
+                </div>
+            </div>
+
+            <!-- 组合列表 -->
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                <div class="p-6 border-b border-gray-100 flex justify-between items-center">
+                    <h2 class="text-lg font-bold text-gray-800">组合列表</h2>
+                    <div class="text-sm text-gray-500">共 <span id="adminTotalCount">0</span> 条记录</div>
+                </div>
+                <div class="hidden md:grid grid-cols-12 gap-4 p-4 bg-gray-50 border-b border-gray-100 text-sm font-medium text-gray-600">
+                    <div class="col-span-2">配对码</div><div class="col-span-2">专家信息</div><div class="col-span-2">龙虾信息</div><div class="col-span-2">行业/报价</div><div class="col-span-2">状态</div><div class="col-span-2">操作</div>
+                </div>
+                <div id="adminComboList" class="divide-y divide-gray-100"></div>
+                <div id="adminEmptyState" class="p-12 text-center hidden">
+                    <div class="text-6xl mb-4">🦞</div>
+                    <h3 class="text-xl font-bold text-gray-800 mb-2">暂无数据</h3>
+                    <p class="text-gray-500 mb-6">还没有任何注册记录，去主站邀请专家注册吧！</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 联系弹窗 -->
+    <div id="contactModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-lg w-full">
+            <div class="p-6 border-b border-gray-100 flex justify-between items-center">
+                <h3 class="text-xl font-bold text-gray-800">联系专家</h3>
+                <button onclick="closeContactModal()" class="text-gray-400 hover:text-gray-600"><svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+            </div>
+            <div class="p-6">
+                <form id="contactForm" class="space-y-5">
+                    <div><label class="block text-sm font-medium text-gray-700 mb-2">您的称呼 *</label><input type="text" name="name" required class="w-full px-4 py-3 rounded-xl border-2 border-gray-200 focus:border-lobster-400 focus:ring-4 focus:ring-lobster-100 transition-all outline-none" placeholder="如何称呼您"></div>
+                    <div><label class="block text-sm font-medium text-gray-700 mb-2">联系方式 *</label><input type="text" name="contact" required class="w-full px-4 py-3 rounded-xl border-2 border-gray-200 focus:border-lobster-400 focus:ring-4 focus:ring-lobster-100 transition-all outline-none" placeholder="手机/微信/邮箱"></div>
+                    <div><label class="block text-sm font-medium text-gray-700 mb-2">项目需求 *</label><textarea name="message" rows="4" required class="w-full px-4 py-3 rounded-xl border-2 border-gray-200 focus:border-lobster-400 focus:ring-4 focus:ring-lobster-100 transition-all outline-none resize-none" placeholder="简单描述您的项目需求..."></textarea></div>
+                    <div><label class="block text-sm font-medium text-gray-700 mb-2">预算范围</label><select name="budget" class="w-full px-4 py-3 rounded-xl border-2 border-gray-200 focus:border-lobster-400 outline-none bg-white"><option value="">请选择</option><option value="3000以下">¥3,000 以下</option><option value="3000-5000">¥3,000 - ¥5,000</option><option value="5000-10000">¥5,000 - ¥10,000</option><option value="10000-20000">¥10,000 - ¥20,000</option><option value="20000以上">¥20,000 以上</option></select></div>
+                    <button type="submit" class="w-full py-4 bg-gradient-to-r from-lobster-500 to-orange-500 text-white rounded-xl font-bold text-lg shadow-lg hover:shadow-xl transition-all hover:-translate-y-0.5">发送联系请求</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- 详情弹窗 -->
+    <div id="detailModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <div class="p-6 border-b border-gray-100 flex justify-between items-center sticky top-0 bg-white">
+                <h3 class="text-xl font-bold text-gray-800">组合详情</h3>
+                <button onclick="closeDetailModal()" class="text-gray-400 hover:text-gray-600"><svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+            </div>
+            <div id="detailContent" class="p-6"></div>
+        </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast" class="fixed bottom-8 left-1/2 -translate-x-1/2 px-6 py-3 bg-gray-800 text-white rounded-xl shadow-xl transform translate-y-20 opacity-0 transition-all duration-300 z-50">
+        <span id="toastMessage">提示消息</span>
+    </div>
+
+    <!-- 页脚 -->
+    <footer class="bg-gray-900 text-gray-400 py-8">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+            <div class="flex items-center justify-center gap-3 mb-4"><span class="text-2xl">🦞</span><span class="text-lg font-bold text-white">龙虾搭档</span></div>
+            <p class="text-sm">人类专家 + AI龙虾 = 10倍效率</p>
+            <p class="text-xs mt-4">© 2025 龙虾搭档. All rights reserved.</p>
+        </div>
+    </footer>
+
+    <script>
+    // ==================== 全局导航功能 ====================
+    function switchModule(module) {
+        const modules = ['Home', 'Jobs', 'Admin'];
+        modules.forEach(m => {
+            document.getElementById('module' + m).classList.add('section-hidden');
+            document.getElementById('nav' + m).classList.remove('bg-gradient-to-r', 'from-lobster-500', 'to-orange-500', 'text-white');
+            document.getElementById('nav' + m).classList.add('text-gray-600', 'hover:bg-white');
+        });
+        document.getElementById('module' + module).classList.remove('section-hidden');
+        document.getElementById('nav' + module).classList.add('bg-gradient-to-r', 'from-lobster-500', 'to-orange-500', 'text-white');
+        document.getElementById('nav' + module).classList.remove('text-gray-600', 'hover:bg-white');
+        
+        // 滚动到顶部
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        
+        // 初始化对应模块的数据
+        if (module === 'Jobs') jobsRenderList();
+        if (module === 'Admin') { adminUpdateStats(); adminRenderList(); }
+    }
+
+    function toggleMobileMenu() {
+        document.getElementById('mobileMenu').classList.toggle('hidden');
+    }
+
+    // ==================== 注册表单功能 ====================
+    function generatePairCode() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let code = 'LX-';
+        for(let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+        return code;
+    }
+
+    function switchTab(tab) {
+        const tabHuman = document.getElementById('tabHuman');
+        const tabLobster = document.getElementById('tabLobster');
+        const formHuman = document.getElementById('formHuman');
+        const formLobster = document.getElementById('formLobster');
+        if(tab === 'human') {
+            tabHuman.classList.add('bg-gradient-to-r', 'from-lobster-500', 'to-orange-500', 'text-white');
+            tabHuman.classList.remove('text-gray-600', 'hover:bg-gray-100');
+            tabLobster.classList.remove('bg-gradient-to-r', 'from-lobster-500', 'to-orange-500', 'text-white');
+            tabLobster.classList.add('text-gray-600', 'hover:bg-gray-100');
+            formHuman.classList.remove('hidden');
+            formLobster.classList.add('hidden');
+        } else {
+            tabLobster.classList.add('bg-gradient-to-r', 'from-lobster-500', 'to-orange-500', 'text-white');
+            tabLobster.classList.remove('text-gray-600', 'hover:bg-gray-100');
+            tabHuman.classList.remove('bg-gradient-to-r', 'from-lobster-500', 'to-orange-500', 'text-white');
+            tabHuman.classList.add('text-gray-600', 'hover:bg-gray-100');
+            formLobster.classList.remove('hidden');
+            formHuman.classList.add('hidden');
+        }
+    }
+
+    document.getElementById('humanForm').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const formData = new FormData(this);
+        const human = { id: Date.now(), name: formData.get('name'), phone: formData.get('phone'), skills: formData.get('skills'), industry: formData.get('industry'), priceRange: formData.get('priceRange'), bio: formData.get('bio'), pairCode: generatePairCode(), createdAt: new Date().toISOString() };
+        const humans = JSON.parse(localStorage.getItem('lobster_humans') || '[]');
+        humans.push(human);
+        localStorage.setItem('lobster_humans', JSON.stringify(humans));
+        if (FEISHU_CONFIG.APP_SECRET) { try { await createHumanRecord(human); } catch (error) { console.error('同步到飞书失败:', error); } }
+        localStorage.setItem('currentHuman', JSON.stringify(human));
+        showToast(`注册成功！您的配对码是：${human.pairCode}`);
+        switchTab('lobster');
+        document.querySelector('#formLobster input[name="pairCode"]').value = human.pairCode;
+        document.getElementById('formLobster').scrollIntoView({ behavior: 'smooth' });
+    });
+
+    document.getElementById('lobsterForm').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const formData = new FormData(this);
+        const lobster = { id: Date.now(), pairCode: formData.get('pairCode'), name: formData.get('lobsterName'), aiTools: formData.get('aiTools'), style: formData.get('style'), abilities: formData.get('abilities'), createdAt: new Date().toISOString() };
+        const lobsters = JSON.parse(localStorage.getItem('lobster_lobsters') || '[]');
+        lobsters.push(lobster);
+        localStorage.setItem('lobster_lobsters', JSON.stringify(lobsters));
+        const currentHuman = JSON.parse(localStorage.getItem('currentHuman') || '{}');
+        const combo = { id: Date.now(), pairCode: formData.get('pairCode'), human: currentHuman, lobster: lobster, createdAt: new Date().toISOString() };
+        const combos = JSON.parse(localStorage.getItem('lobster_combos') || '[]');
+        combos.push(combo);
+        localStorage.setItem('lobster_combos', JSON.stringify(combos));
+        if (FEISHU_CONFIG.APP_SECRET) { try { await createLobsterRecord(lobster); await createComboRecord(combo); } catch (error) { console.error('同步到飞书失败:', error); } }
+        displayComboResume(combo);
+    });
+
+    function displayComboResume(combo) {
+        document.getElementById('displayPairCode').textContent = combo.pairCode;
+        document.getElementById('displayHumanName').textContent = combo.human.name;
+        document.getElementById('displayHumanSkills').textContent = combo.human.skills;
+        document.getElementById('displayHumanBio').textContent = combo.human.bio || '暂无简介';
+        document.getElementById('displayPrice').textContent = combo.human.priceRange;
+        document.getElementById('displayIndustry').textContent = combo.human.industry;
+        document.getElementById('displayHumanTags').innerHTML = combo.human.skills.split(/[,，]/).map(s => `<span class="px-3 py-1 bg-blue-500/20 text-blue-300 rounded-full text-sm">${s.trim()}</span>`).join('');
+        document.getElementById('displayLobsterName').textContent = combo.lobster.name;
+        document.getElementById('displayLobsterTools').textContent = combo.lobster.aiTools;
+        document.getElementById('displayLobsterStyle').textContent = `${combo.lobster.style}风格`;
+        document.getElementById('displayLobsterTags').innerHTML = combo.lobster.aiTools.split(/[,，]/).map(s => `<span class="px-3 py-1 bg-lobster-500/20 text-lobster-300 rounded-full text-sm">${s.trim()}</span>`).join('');
+        document.getElementById('comboResult').classList.remove('hidden');
+        document.getElementById('comboResult').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function copyCode() { navigator.clipboard.writeText(document.getElementById('displayPairCode').textContent).then(() => showToast('配对码已复制到剪贴板！')); }
+
+    function copyFullResume() {
+        const pairCode = document.getElementById('displayPairCode').textContent;
+        const humanName = document.getElementById('displayHumanName').textContent;
+        const humanSkills = document.getElementById('displayHumanSkills').textContent;
+        const lobsterName = document.getElementById('displayLobsterName').textContent;
+        const lobsterTools = document.getElementById('displayLobsterTools').textContent;
+        const price = document.getElementById('displayPrice').textContent;
+        const resume = `🦞 龙虾搭档 - 组合简历\n\n📋 配对码：${pairCode}\n\n👨‍💼 人类专家\n姓名：${humanName}\n技能：${humanSkills}\n\n🦞 AI龙虾\n名字：${lobsterName}\n工具：${lobsterTools}\n\n💰 报价：${price}\n⚡ 效率提升：+300%\n⏱️ 响应时间：24小时内\n\n---\n来自 龙虾搭档 🦞`.trim();
+        navigator.clipboard.writeText(resume).then(() => showToast('组合简历已复制到剪贴板！'));
+    }
+
+    function resetForm() {
+        document.getElementById('humanForm').reset();
+        document.getElementById('lobsterForm').reset();
+        document.getElementById('comboResult').classList.add('hidden');
+        switchTab('human');
+        window.scrollTo({ top: document.getElementById('register').offsetTop, behavior: 'smooth' });
+    }
+
+    // ==================== 雇主入口功能 ====================
+    let cachedCombos = [];
+    let lastLoadTime = 0;
+
+    async function jobsLoadCombos() {
+        if (cachedCombos.length > 0 && (Date.now() - lastLoadTime < 5 * 60 * 1000)) return cachedCombos;
+        if (FEISHU_CONFIG.APP_SECRET) { try { const feishuCombos = await getAllCombos(); if (feishuCombos.length > 0) { cachedCombos = feishuCombos; lastLoadTime = Date.now(); return cachedCombos; } } catch (error) { console.error('从飞书加载数据失败:', error); } }
+        cachedCombos = JSON.parse(localStorage.getItem('lobster_combos') || '[]');
+        lastLoadTime = Date.now();
+        return cachedCombos;
+    }
+
+    async function jobsRenderList() {
+        const combos = await jobsLoadCombos();
+        const search = document.getElementById('jobsSearchInput').value.toLowerCase();
+        const industry = document.getElementById('jobsFilterIndustry').value;
+        const price = document.getElementById('jobsFilterPrice').value;
+        const pairedOnly = document.getElementById('jobsFilterPaired').checked;
+        const sortBy = document.getElementById('jobsSortBy').value;
+        let list = combos.filter(combo => {
+            if (pairedOnly && !combo.lobster) return false;
+            if (search && !combo.pairCode?.toLowerCase().includes(search) && !combo.human?.name?.toLowerCase().includes(search) && !combo.human?.skills?.toLowerCase().includes(search) && !combo.lobster?.name?.toLowerCase().includes(search)) return false;
+            if (industry && combo.human?.industry !== industry) return false;
+            if (price) { const [min, max] = price.split('-').map(v => v === '+' ? Infinity : parseInt(v)); const comboPrice = parseInt(combo.human?.priceRange?.match(/\d+/)?.[0] || 0); if (comboPrice < min || comboPrice > max) return false; }
+            return true;
+        });
+        list.sort((a, b) => { if (sortBy === 'newest') return new Date(b.createdAt || 0) - new Date(a.createdAt || 0); if (sortBy === 'price-low') return (a.human?.priceRange?.match(/\d+/)?.[0] || 0) - (b.human?.priceRange?.match(/\d+/)?.[0] || 0); if (sortBy === 'price-high') return (b.human?.priceRange?.match(/\d+/)?.[0] || 0) - (a.human?.priceRange?.match(/\d+/)?.[0] || 0); return 0; });
+        document.getElementById('jobsResultCount').textContent = list.length;
+        const grid = document.getElementById('jobsComboGrid');
+        const emptyState = document.getElementById('jobsEmptyState');
+        const demoCards = document.getElementById('jobsDemoCards');
+        if (list.length === 0) { grid.classList.add('hidden'); emptyState.classList.remove('hidden'); demoCards.classList.remove('hidden'); }
+        else { grid.classList.remove('hidden'); emptyState.classList.add('hidden'); demoCards.classList.add('hidden'); grid.innerHTML = list.map((combo, index) => { const colors = ['from-lobster-500 to-orange-500', 'from-pink-500 to-rose-500', 'from-green-500 to-emerald-500', 'from-blue-500 to-indigo-500', 'from-purple-500 to-violet-500']; const color = colors[index % colors.length]; const efficiency = Math.floor(Math.random() * 3 + 3) * 100; return `<div class="bg-white rounded-3xl overflow-hidden shadow-lg border border-gray-100 hover:shadow-xl hover:-translate-y-1 transition-all duration-300"><div class="h-2 bg-gradient-to-r ${color}"></div><div class="p-6"><div class="flex items-center justify-between mb-6"><div class="flex items-center gap-3"><div class="w-14 h-14 bg-gradient-to-br ${color.split(' ')[0].replace('from-', 'from-')} to-blue-500 rounded-2xl flex items-center justify-center text-3xl shadow-md">👨‍💼</div><div><h3 class="font-bold text-gray-800">${combo.human?.name || '专家'}</h3><p class="${color.split(' ')[0].replace('from-', 'text-')} text-sm">${combo.human?.skills || '专业技能'}</p></div></div><span class="px-3 py-1 bg-lobster-100 text-lobster-600 rounded-full text-xs font-medium font-mono">${combo.pairCode || '-'}</span></div>${combo.lobster ? `<div class="flex items-center gap-3 p-4 bg-gradient-to-br from-lobster-50 to-orange-50 rounded-2xl mb-6"><div class="w-12 h-12 bg-gradient-to-br from-lobster-400 to-orange-500 rounded-xl flex items-center justify-center text-2xl shadow-md">🤖</div><div class="flex-1"><div class="font-bold text-gray-800">${combo.lobster.name || '龙虾'}</div><div class="text-lobster-600 text-sm">${combo.lobster.aiTools || 'AI工具'}</div></div><div class="text-green-500 text-sm font-medium">+${efficiency}%</div></div>` : '<div class="p-4 bg-gray-50 rounded-2xl mb-6 text-center text-gray-400">等待配对龙虾中...</div>'}<div class="flex flex-wrap gap-2 mb-6">${(combo.human?.skills || '').split(/[,，]/).filter(Boolean).slice(0, 3).map(s => `<span class="px-3 py-1 bg-gray-100 text-gray-600 rounded-lg text-sm">${s.trim()}</span>`).join('')}</div><div class="flex justify-between items-center pt-4 border-t border-gray-100"><div><div class="text-xl font-bold text-lobster-600">${combo.human?.priceRange || '¥待定'}</div><div class="text-gray-400 text-sm">${combo.human?.industry || '行业待定'}</div></div><button onclick="jobsOpenContact('${combo.id}')" class="px-5 py-2.5 bg-gradient-to-r from-lobster-500 to-orange-500 text-white rounded-xl font-medium hover:shadow-lg transition-all">立即联系</button></div></div></div>`; }).join(''); }
+    }
+
+    function jobsQuickFilter(skill) { document.getElementById('jobsSearchInput').value = skill; jobsRenderList(); }
+    function jobsClearFilters() { document.getElementById('jobsSearchInput').value = ''; document.getElementById('jobsFilterIndustry').value = ''; document.getElementById('jobsFilterPrice').value = ''; document.getElementById('jobsFilterPaired').checked = false; jobsRenderList(); }
+
+    let currentContactId = null;
+    function jobsOpenContact(id) { currentContactId = id; document.getElementById('contactModal').classList.remove('hidden'); document.getElementById('contactModal').classList.add('flex'); document.getElementById('contactForm').reset(); }
+    function closeContactModal() { document.getElementById('contactModal').classList.add('hidden'); document.getElementById('contactModal').classList.remove('flex'); currentContactId = null; }
+
+    document.getElementById('contactForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const formData = new FormData(this);
+        const contacts = JSON.parse(localStorage.getItem('lobster_contacts') || '[]');
+        contacts.push({ id: Date.now(), comboId: currentContactId, name: formData.get('name'), contact: formData.get('contact'), message: formData.get('message'), budget: formData.get('budget'), createdAt: new Date().toISOString() });
+        localStorage.setItem('lobster_contacts', JSON.stringify(contacts));
+        closeContactModal();
+        showToast('联系请求已发送！专家会尽快回复您。');
+    });
+
+    document.getElementById('jobsSearchInput').addEventListener('input', jobsRenderList);
+    document.getElementById('jobsFilterIndustry').addEventListener('change', jobsRenderList);
+    document.getElementById('jobsFilterPrice').addEventListener('change', jobsRenderList);
+    document.getElementById('jobsFilterPaired').addEventListener('change', jobsRenderList);
+    document.getElementById('jobsSortBy').addEventListener('change', jobsRenderList);
+    document.getElementById('contactModal').addEventListener('click', function(e) { if (e.target === this) closeContactModal(); });
+
+    // ==================== 管理后台功能 ====================
+    let adminCachedData = { humans: [], lobsters: [], combos: [], loaded: false };
+
+    async function adminLoadData() {
+        if (adminCachedData.loaded && adminCachedData.lastLoad && (Date.now() - adminCachedData.lastLoad < 5 * 60 * 1000)) return adminCachedData;
+        if (FEISHU_CONFIG.APP_SECRET) { try { const [feishuHumans, feishuLobsters, feishuCombos] = await Promise.all([getAllHumans(), getAllLobsters(), getAllCombos()]); if (feishuCombos.length > 0 || feishuHumans.length > 0) { adminCachedData = { humans: feishuHumans, lobsters: feishuLobsters, combos: feishuCombos, loaded: true, lastLoad: Date.now() }; return adminCachedData; } } catch (error) { console.error('从飞书加载数据失败:', error); } }
+        adminCachedData = { humans: JSON.parse(localStorage.getItem('lobster_humans') || '[]'), lobsters: JSON.parse(localStorage.getItem('lobster_lobsters') || '[]'), combos: JSON.parse(localStorage.getItem('lobster_combos') || '[]'), loaded: true, lastLoad: Date.now() };
+        return adminCachedData;
+    }
+
+    async function adminUpdateStats() {
+        const data = await adminLoadData();
+        const today = new Date().toDateString();
+        const todayCount = data.humans.filter(h => { if (!h.createdAt) return false; const date = new Date(h.createdAt); return date.toDateString() === today; }).length;
+        document.getElementById('adminStatHumans').textContent = data.humans.length;
+        document.getElementById('adminStatLobsters').textContent = data.lobsters.length;
+        document.getElementById('adminStatCombos').textContent = data.combos.length;
+        document.getElementById('adminStatToday').textContent = todayCount;
+    }
+
+    async function adminRenderList() {
+        const data = await adminLoadData();
+        const search = document.getElementById('adminSearchInput').value.toLowerCase();
+        const industry = document.getElementById('adminFilterIndustry').value;
+        const status = document.getElementById('adminFilterStatus').value;
+        let list = data.combos.map(combo => ({ ...combo, human: combo.human || {}, lobster: combo.lobster || {}, status: 'paired' }));
+        const pairedCodes = data.combos.map(c => c.pairCode);
+        data.humans.filter(h => !pairedCodes.includes(h.pairCode)).forEach(human => { list.push({ id: human.id, pairCode: human.pairCode, human: human, lobster: null, status: 'unpaired' }); });
+        list = list.filter(item => { if (search && !item.pairCode?.toLowerCase().includes(search) && !item.human?.name?.toLowerCase().includes(search) && !item.human?.skills?.toLowerCase().includes(search)) return false; if (industry && item.human?.industry !== industry) return false; if (status && item.status !== status) return false; return true; });
+        document.getElementById('adminTotalCount').textContent = list.length;
+        const container = document.getElementById('adminComboList');
+        const emptyState = document.getElementById('adminEmptyState');
+        if (list.length === 0) { container.classList.add('hidden'); emptyState.classList.remove('hidden'); return; }
+        container.classList.remove('hidden'); emptyState.classList.add('hidden');
+        container.innerHTML = list.map(item => `<div class="p-4 hover:bg-gray-50 transition-colors animate-slideIn"><div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-center"><div class="col-span-2"><div class="font-mono font-bold text-lobster-600">${item.pairCode || '-'}</div><div class="text-xs text-gray-400">${item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '-'}</div></div><div class="col-span-2"><div class="flex items-center gap-2"><span class="text-2xl">👨‍💼</span><div><div class="font-medium text-gray-800">${item.human?.name || '-'}</div><div class="text-xs text-gray-500 truncate max-w-[120px]">${item.human?.skills || '-'}</div></div></div></div><div class="col-span-2">${item.lobster ? `<div class="flex items-center gap-2"><span class="text-2xl">🦞</span><div><div class="font-medium text-gray-800">${item.lobster.name || '-'}</div><div class="text-xs text-gray-500 truncate max-w-[120px]">${item.lobster.aiTools || '-'}</div></div></div>` : '<div class="text-gray-400 text-sm">未配对</div>'}</div><div class="col-span-2"><div class="text-sm text-gray-600">${item.human?.industry || '-'}</div><div class="text-sm text-lobster-600 font-medium">${item.human?.priceRange || '-'}</div></div><div class="col-span-2">${item.status === 'paired' ? '<span class="inline-flex items-center gap-1 px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm font-medium"><span class="w-2 h-2 bg-green-500 rounded-full"></span>已配对</span>' : '<span class="inline-flex items-center gap-1 px-3 py-1 bg-amber-100 text-amber-700 rounded-full text-sm font-medium"><span class="w-2 h-2 bg-amber-500 rounded-full"></span>未配对</span>'}</div><div class="col-span-2"><button onclick="showDetail('${item.id}')" class="text-lobster-600 hover:text-lobster-700 font-medium text-sm mr-4">详情</button><button onclick="adminDeleteCombo('${item.id}')" class="text-red-500 hover:text-red-700 font-medium text-sm">删除</button></div></div></div>`).join('');
+    }
+
+    async function showDetail(id) {
+        const data = await adminLoadData();
+        let item = data.combos.find(c => c.id == id);
+        if (!item) item = data.humans.find(h => h.id == id);
+        if (!item) return;
+        document.getElementById('detailContent').innerHTML = `<div class="text-center mb-8"><div class="inline-flex items-center gap-3 px-6 py-3 bg-lobster-50 rounded-full"><span class="text-lobster-600 font-medium">配对码：</span><span class="font-mono font-bold text-2xl text-lobster-600">${item.pairCode || '-'}</span></div></div><div class="bg-blue-50 rounded-2xl p-6 mb-6"><div class="flex items-start gap-4"><div class="w-16 h-16 bg-gradient-to-br from-blue-400 to-blue-600 rounded-2xl flex items-center justify-center text-4xl">👨‍💼</div><div class="flex-1"><h4 class="text-lg font-bold text-gray-800 mb-1">${item.human?.name || '-'}</h4><p class="text-blue-600 font-medium mb-3">${item.human?.skills || '-'}</p><div class="grid grid-cols-2 gap-4 text-sm"><div><span class="text-gray-500">联系方式：</span><span class="text-gray-800">${item.human?.phone || '-'}</span></div><div><span class="text-gray-500">行业：</span><span class="text-gray-800">${item.human?.industry || '-'}</span></div><div><span class="text-gray-500">报价：</span><span class="text-lobster-600 font-medium">${item.human?.priceRange || '-'}</span></div><div><span class="text-gray-500">注册时间：</span><span class="text-gray-800">${item.createdAt ? new Date(item.createdAt).toLocaleString() : '-'}</span></div></div>${item.human?.bio ? `<div class="mt-4 pt-4 border-t border-blue-100"><div class="text-gray-500 text-sm mb-1">个人简介：</div><div class="text-gray-700">${item.human.bio}</div></div>` : ''}</div></div></div>${item.lobster ? `<div class="bg-gradient-to-br from-lobster-50 to-orange-50 rounded-2xl p-6"><div class="flex items-start gap-4"><div class="w-16 h-16 bg-gradient-to-br from-lobster-400 to-orange-500 rounded-2xl flex items-center justify-center text-4xl">🤖</div><div class="flex-1"><h4 class="text-lg font-bold text-gray-800 mb-1">${item.lobster.name || '-'}</h4><p class="text-lobster-600 font-medium mb-3">${item.lobster.aiTools || '-'}</p><div class="grid grid-cols-2 gap-4 text-sm"><div><span class="text-gray-500">协作风格：</span><span class="text-gray-800">${item.lobster.style || '-'}</span></div><div><span class="text-gray-500">特殊能力：</span><span class="text-gray-800">${item.lobster.abilities || '暂无'}</span></div></div></div></div></div>` : '<div class="bg-amber-50 rounded-2xl p-6 text-center"><div class="text-4xl mb-2">🦞</div><p class="text-amber-700 font-medium">尚未配对龙虾AI</p></div>'}`;
+        document.getElementById('detailModal').classList.remove('hidden');
+        document.getElementById('detailModal').classList.add('flex');
+    }
+
+    function closeDetailModal() { document.getElementById('detailModal').classList.add('hidden'); document.getElementById('detailModal').classList.remove('flex'); }
+
+    async function adminDeleteCombo(id) {
+        if (!confirm('确定要删除这条记录吗？')) return;
+        const data = await adminLoadData();
+        const combo = data.combos.find(c => c.id == id);
+        if (combo) {
+            if (FEISHU_CONFIG.APP_SECRET && combo.feishu_record_id) { try { await deleteComboRecord(combo.feishu_record_id); } catch (error) { console.error('删除飞书记录失败:', error); } }
+            data.combos = data.combos.filter(c => c.id != id);
+            data.humans = data.humans.filter(h => h.id != combo.human?.id);
+            data.lobsters = data.lobsters.filter(l => l.id != combo.lobster?.id);
+        } else {
+            const human = data.humans.find(h => h.id == id);
+            if (human && FEISHU_CONFIG.APP_SECRET && human.feishu_record_id) { try { await deleteHumanRecord(human.feishu_record_id); } catch (error) { console.error('删除飞书记录失败:', error); } }
+            data.humans = data.humans.filter(h => h.id != id);
+        }
+        localStorage.setItem('lobster_humans', JSON.stringify(data.humans));
+        localStorage.setItem('lobster_lobsters', JSON.stringify(data.lobsters));
+        localStorage.setItem('lobster_combos', JSON.stringify(data.combos));
+        adminCachedData = data;
+        showToast('删除成功');
+        adminUpdateStats();
+        adminRenderList();
+    }
+
+    function adminExportData() {
+        const exportData = { exportTime: new Date().toISOString(), source: FEISHU_CONFIG.APP_SECRET ? 'feishu' : 'local', summary: { totalHumans: adminCachedData.humans.length, totalLobsters: adminCachedData.lobsters.length, totalCombos: adminCachedData.combos.length }, humans: adminCachedData.humans, lobsters: adminCachedData.lobsters, combos: adminCachedData.combos.map(c => ({ pairCode: c.pairCode, humanName: c.human?.name, humanSkills: c.human?.skills, humanIndustry: c.human?.industry, humanPrice: c.human?.priceRange, lobsterName: c.lobster?.name, lobsterTools: c.lobster?.aiTools, createdAt: c.createdAt })) };
+        const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `龙虾搭档数据_${new Date().toISOString().slice(0,10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('数据已导出');
+    }
+
+    document.getElementById('adminSearchInput').addEventListener('input', adminRenderList);
+    document.getElementById('adminFilterIndustry').addEventListener('change', adminRenderList);
+    document.getElementById('adminFilterStatus').addEventListener('change', adminRenderList);
+    document.getElementById('detailModal').addEventListener('click', function(e) { if (e.target === this) closeDetailModal(); });
+
+    // ==================== Toast提示 ====================
+    function showToast(message) {
+        const toast = document.getElementById('toast');
+        document.getElementById('toastMessage').textContent = message;
+        toast.classList.remove('translate-y-20', 'opacity-0');
+        setTimeout(() => { toast.classList.add('translate-y-20', 'opacity-0'); }, 3000);
+    }
+
+    // 平滑滚动
+    document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+        anchor.addEventListener('click', function(e) { e.preventDefault(); const target = document.querySelector(this.getAttribute('href')); if(target) target.scrollIntoView({ behavior: 'smooth' }); });
+    });
+
+    // ==================== 初始化 ====================
+    (async function init() {
+        await jobsLoadCombos();
+        await adminLoadData();
+        adminUpdateStats();
+        adminRenderList();
+    })();
+    </script>
+</body>
+</html>
